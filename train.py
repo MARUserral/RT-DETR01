@@ -1,9 +1,12 @@
-import warnings, os
+import os
+import warnings
+from pathlib import Path
 # os.environ["CUDA_VISIBLE_DEVICES"]="-1"    # 代表用cpu训练 不推荐！没意义！ 而且有些模块不能在cpu上跑
 # os.environ["CUDA_VISIBLE_DEVICES"]="0"     # 代表用第一张卡进行训练  0：第一张卡 1：第二张卡
 # 多卡训练参考<使用教程.md>下方常见错误和解决方案
 warnings.filterwarnings('ignore')
 from ultralytics import RTDETR
+from metrics_summary import save_detection_summary
 
 # 深度学习炼丹必备必看必须知道的小技巧！https://www.bilibili.com/video/BV1q3SZYsExc/
 # 整合多个创新点的B站视频链接:
@@ -16,18 +19,43 @@ from ultralytics import RTDETR
 # 现版本中保存模型会比之前的大一倍，原因是因为之前保存模型的格式是fp16，但是fp16可能会导致部分模型在训练中精度正常
 # 但是在val.py的时候精度为0，所以统一改成fp32，原则上没影响，只是存储的位数变多了。
 
+MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-r18.yaml')
+DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sh17_autodl.yaml')
+RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_r18_sh17_baseline')
+EPOCHS = int(os.getenv('EPOCHS', '5'))  # 跑通后可用 EPOCHS=100 或 EPOCHS=300 正式训练
+BATCH = int(os.getenv('BATCH', '4'))
+WORKERS = int(os.getenv('WORKERS', '8'))
+DEVICE = os.getenv('DEVICE', '0')
+FINAL_EVAL = os.getenv('FINAL_EVAL', '1') == '1'
+VAL_SPLIT = os.getenv('VAL_SPLIT', 'val')
+
 if __name__ == '__main__':
-    model = RTDETR('ultralytics/cfg/models/rt-detr/rtdetr-r18.yaml')
+    model = RTDETR(MODEL_CONFIG)
     # model.load('') # loading pretrain weights
-    model.train(data='/root/dataset/dataset_visdrone/data.yaml',
+    model.train(data=DATA_CONFIG,
                 cache=False,
                 imgsz=640,
-                epochs=300,
-                batch=4, # batchsize 不建议乱动，一般来说4的效果都是最好的，越大的batch效果会很差(经验之谈)
-                workers=4, # Windows下出现莫名其妙卡主的情况可以尝试把workers设置为0
-                # device='0,1', # 指定显卡和多卡训练参考<使用教程.md>下方常见错误和解决方案
+                epochs=EPOCHS,
+                batch=BATCH, # batchsize 不建议乱动，一般来说4的效果都是最好的，越大的batch效果会很差(经验之谈)
+                workers=WORKERS, # Windows下出现莫名其妙卡主的情况可以尝试把workers设置为0
+                device=DEVICE, # 指定显卡和多卡训练参考<使用教程.md>下方常见错误和解决方案
                 # resume='', # last.pt path
                 patience=0, # 设置0代表不早提供，设置30代表精度持续30epoch没有比之前最高的高就早停
                 project='runs/train',
-                name='exp',
+                name=RUN_NAME,
                 )
+
+    if FINAL_EVAL:
+        train_save_dir = Path(getattr(model.trainer, 'save_dir', Path('runs') / 'train' / RUN_NAME))
+        model_path = train_save_dir / 'weights' / 'best.pt'
+        if not os.path.exists(model_path):
+            model_path = train_save_dir / 'weights' / 'last.pt'
+        print(f'Running final quantitative evaluation with {model_path}...')
+        eval_model = RTDETR(str(model_path))
+        result = eval_model.val(data=DATA_CONFIG,
+                                split=VAL_SPLIT,
+                                imgsz=640,
+                                batch=BATCH,
+                                project='runs/val',
+                                name=RUN_NAME)
+        save_detection_summary(eval_model, result, str(model_path), result.save_dir)
