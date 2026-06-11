@@ -18,6 +18,29 @@ from ultralytics.utils.ops import segment2box
 from .utils import polygons2masks, polygons2masks_overlap
 
 
+def torch_from_numpy(array):
+    """Convert a NumPy array to a tensor, with a copy-based fallback for broken NumPy/Torch ABI mixes."""
+    array = np.ascontiguousarray(array)
+    try:
+        return torch.from_numpy(array)
+    except TypeError:
+        dtype_map = {
+            np.dtype('uint8'): torch.uint8,
+            np.dtype('int8'): torch.int8,
+            np.dtype('int16'): torch.int16,
+            np.dtype('int32'): torch.int32,
+            np.dtype('int64'): torch.int64,
+            np.dtype('float16'): torch.float16,
+            np.dtype('float32'): torch.float32,
+            np.dtype('float64'): torch.float64,
+            np.dtype('bool'): torch.bool,
+        }
+        torch_dtype = dtype_map.get(array.dtype)
+        if torch_dtype is None:
+            return torch.tensor(array.tolist())
+        return torch.frombuffer(array.tobytes(), dtype=torch_dtype).reshape(array.shape).clone()
+
+
 # TODO: we might need a BaseTransform to make all these augments be compatible with both classification and semantic
 class BaseTransform:
     """
@@ -876,7 +899,7 @@ class Format:
         if self.return_mask:
             if nl:
                 masks, instances, cls = self._format_segments(instances, cls, w, h)
-                masks = torch.from_numpy(masks)
+                masks = torch_from_numpy(masks)
             else:
                 masks = torch.zeros(1 if self.mask_overlap else nl, img.shape[0] // self.mask_ratio,
                                     img.shape[1] // self.mask_ratio)
@@ -884,10 +907,10 @@ class Format:
         if self.normalize:
             instances.normalize(w, h)
         labels['img'] = self._format_img(img)
-        labels['cls'] = torch.from_numpy(cls) if nl else torch.zeros(nl)
-        labels['bboxes'] = torch.from_numpy(instances.bboxes) if nl else torch.zeros((nl, 4))
+        labels['cls'] = torch_from_numpy(cls) if nl else torch.zeros(nl)
+        labels['bboxes'] = torch_from_numpy(instances.bboxes) if nl else torch.zeros((nl, 4))
         if self.return_keypoint:
-            labels['keypoints'] = torch.from_numpy(instances.keypoints)
+            labels['keypoints'] = torch_from_numpy(instances.keypoints)
         # Then we can use collate_fn
         if self.batch_idx:
             labels['batch_idx'] = torch.zeros(nl)
@@ -898,7 +921,7 @@ class Format:
         if len(img.shape) < 3:
             img = np.expand_dims(img, -1)
         img = np.ascontiguousarray(img.transpose(2, 0, 1)[::-1])
-        img = torch.from_numpy(img)
+        img = torch_from_numpy(img)
         return img
 
     def _format_segments(self, instances, cls, w, h):
@@ -1101,7 +1124,7 @@ class ToTensor:
             (torch.Tensor): The transformed image as a PyTorch tensor in float32 or float16, normalized to [0, 1].
         """
         im = np.ascontiguousarray(im.transpose((2, 0, 1))[::-1])  # HWC to CHW -> BGR to RGB -> contiguous
-        im = torch.from_numpy(im)  # to torch
+        im = torch_from_numpy(im)  # to torch
         im = im.half() if self.half else im.float()  # uint8 to fp16/32
         im /= 255.0  # 0-255 to 0.0-1.0
         return im
