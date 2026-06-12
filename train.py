@@ -21,6 +21,7 @@ from metrics_summary import save_detection_summary
 
 MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-r18.yaml')
 DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sh17_autodl.yaml')
+PRETRAIN_WEIGHT = os.getenv('PRETRAIN_WEIGHT', '')
 RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_r18_sh17_baseline')
 EPOCHS = int(os.getenv('EPOCHS', '5'))  # 跑通后可用 EPOCHS=100 或 EPOCHS=300 正式训练
 BATCH = int(os.getenv('BATCH', '4'))
@@ -31,7 +32,11 @@ VAL_SPLIT = os.getenv('VAL_SPLIT', 'val')
 
 if __name__ == '__main__':
     model = RTDETR(MODEL_CONFIG)
-    # model.load('') # loading pretrain weights
+    if PRETRAIN_WEIGHT:
+        if not os.path.exists(PRETRAIN_WEIGHT):
+            raise FileNotFoundError(f'PRETRAIN_WEIGHT does not exist: {PRETRAIN_WEIGHT}')
+        print(f'Loading pretrain weights from {PRETRAIN_WEIGHT}')
+        model.load(PRETRAIN_WEIGHT)
     model.train(data=DATA_CONFIG,
                 cache=False,
                 imgsz=640,
