@@ -1,0 +1,19 @@
+# SFCHD dataset config for AutoDL.
+# Put the downloaded dataset at /root/autodl-tmp/datasets/sfchd/QY_final_dataset.
+# Run `python dataset/prepare_sfchd_autodl.py` once before training to generate
+# train_autodl.txt, val_autodl.txt, and test_autodl.txt with valid absolute paths.
+
+path: /root/autodl-tmp/datasets/sfchd/QY_final_dataset
+train: /root/autodl-tmp/datasets/sfchd/QY_final_dataset/new_split_yolo/train_autodl.txt
+val: /root/autodl-tmp/datasets/sfchd/QY_final_dataset/new_split_yolo/val_autodl.txt
+test: /root/autodl-tmp/datasets/sfchd/QY_final_dataset/new_split_yolo/test_autodl.txt
+
+nc: 7
+names:
+  0: person
+  1: helmet
+  2: self_clothes
+  3: safety_clothes
+  4: head
+  5: blur_head
+  6: blur_clothes
