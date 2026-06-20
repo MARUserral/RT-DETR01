@@ -19,10 +19,10 @@ from metrics_summary import save_detection_summary
 # 现版本中保存模型会比之前的大一倍，原因是因为之前保存模型的格式是fp16，但是fp16可能会导致部分模型在训练中精度正常
 # 但是在val.py的时候精度为0，所以统一改成fp32，原则上没影响，只是存储的位数变多了。
 
-MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-r18.yaml')
-DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sh17_autodl.yaml')
+MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-p2.yaml')
+DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sfchd_autodl.yaml')
 PRETRAIN_WEIGHT = os.getenv('PRETRAIN_WEIGHT', '')
-RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_r18_sh17_baseline')
+RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_p2_sfchd')
 EPOCHS = int(os.getenv('EPOCHS', '5'))  # 跑通后可用 EPOCHS=100 或 EPOCHS=300 正式训练
 BATCH = int(os.getenv('BATCH', '4'))
 WORKERS = int(os.getenv('WORKERS', '8'))
@@ -31,6 +31,9 @@ FINAL_EVAL = os.getenv('FINAL_EVAL', '1') == '1'
 VAL_SPLIT = os.getenv('VAL_SPLIT', 'val')
 
 if __name__ == '__main__':
+    print(f'Model config: {MODEL_CONFIG}')
+    print(f'Data config: {DATA_CONFIG}')
+    print(f'Run name: {RUN_NAME}, epochs: {EPOCHS}, batch: {BATCH}, workers: {WORKERS}, device: {DEVICE}')
     model = RTDETR(MODEL_CONFIG)
     if PRETRAIN_WEIGHT:
         if not os.path.exists(PRETRAIN_WEIGHT):
