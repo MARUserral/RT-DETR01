@@ -22,7 +22,7 @@ from metrics_summary import save_detection_summary
 MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-AIFI-HiLo.yaml')
 DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sfchd_autodl.yaml')
 PRETRAIN_WEIGHT = os.getenv('PRETRAIN_WEIGHT', '')
-RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_aifi_hilo_sfchd')
+RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_aifi_hilo_dense_o2o_sfchd')
 EPOCHS = int(os.getenv('EPOCHS', '5'))  # 跑通后可用 EPOCHS=100 或 EPOCHS=300 正式训练
 BATCH = int(os.getenv('BATCH', '4'))
 WORKERS = int(os.getenv('WORKERS', '8'))
@@ -30,10 +30,20 @@ DEVICE = os.getenv('DEVICE', '0')
 FINAL_EVAL = os.getenv('FINAL_EVAL', '1') == '1'
 VAL_SPLIT = os.getenv('VAL_SPLIT', 'val')
 
+os.environ.setdefault('RTDETR_USE_MAL', '1')
+os.environ.setdefault('RTDETR_DENSE_O2O', '1')
+os.environ.setdefault('RTDETR_DENSE_O2O_TOPK', '3')
+os.environ.setdefault('RTDETR_DENSE_O2O_WEIGHT', '0.25')
+
 if __name__ == '__main__':
     print(f'Model config: {MODEL_CONFIG}')
     print(f'Data config: {DATA_CONFIG}')
     print(f'Run name: {RUN_NAME}, epochs: {EPOCHS}, batch: {BATCH}, workers: {WORKERS}, device: {DEVICE}')
+    print('Dense O2O settings: '
+          f"use_mal={os.getenv('RTDETR_USE_MAL')}, "
+          f"dense_o2o={os.getenv('RTDETR_DENSE_O2O')}, "
+          f"topk={os.getenv('RTDETR_DENSE_O2O_TOPK')}, "
+          f"weight={os.getenv('RTDETR_DENSE_O2O_WEIGHT')}")
     model = RTDETR(MODEL_CONFIG)
     if PRETRAIN_WEIGHT:
         if not os.path.exists(PRETRAIN_WEIGHT):

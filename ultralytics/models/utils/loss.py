@@ -42,6 +42,9 @@ class DETRLoss(nn.Module):
                  use_svfl=False, # SlideVarifocalLoss
                  use_emasvfl=False, # EMASlideVarifocalLoss
                  use_mal=False, # CVPR2025-DEIM MAL
+                 use_dense_o2o=False,
+                 dense_o2o_topk=3,
+                 dense_o2o_weight=0.25,
                  use_uni_match=False,
                  uni_match_ind=0):
         """
@@ -70,6 +73,9 @@ class DETRLoss(nn.Module):
         self.svfl = SlideVarifocalLoss() if use_svfl else None
         self.emasvfl = EMASlideVarifocalLoss() if use_emasvfl else None
         self.mal = MALoss() if use_mal else None
+        self.use_dense_o2o = use_dense_o2o
+        self.dense_o2o_topk = max(int(dense_o2o_topk), 1)
+        self.dense_o2o_weight = float(dense_o2o_weight)
 
         self.use_uni_match = use_uni_match
         self.uni_match_ind = uni_match_ind
@@ -270,6 +276,64 @@ class DETRLoss(nn.Module):
             for t, (_, J) in zip(gt_bboxes, match_indices)])
         return pred_assigned, gt_assigned
 
+    @torch.no_grad()
+    def _get_dense_o2o_indices(self, pred_bboxes, pred_scores, gt_bboxes, gt_cls, gt_groups):
+        """Build dense one-query-to-one-GT auxiliary matches for difficult-target supervision."""
+        bs, nq, nc = pred_scores.shape
+        if sum(gt_groups) == 0:
+            return [(torch.zeros(0, dtype=torch.long), torch.zeros(0, dtype=torch.long)) for _ in range(bs)]
+
+        device = pred_scores.device
+        gt_offsets = torch.as_tensor([0, *gt_groups[:-1]], device=device).cumsum_(0)
+        match_indices = []
+        for batch_i, num_gt in enumerate(gt_groups):
+            if num_gt == 0:
+                match_indices.append((torch.zeros(0, dtype=torch.long), torch.zeros(0, dtype=torch.long)))
+                continue
+
+            gt_start = int(gt_offsets[batch_i].item())
+            gt_end = gt_start + num_gt
+            gt_cls_i = gt_cls[gt_start:gt_end].long()
+            gt_bboxes_i = gt_bboxes[gt_start:gt_end]
+            pred_bboxes_i = pred_bboxes[batch_i].detach()
+            pred_scores_i = pred_scores[batch_i].detach()
+
+            cls_prob = pred_scores_i.sigmoid()[:, gt_cls_i]
+            neg_cost_class = ((1 - self.matcher.alpha) * (cls_prob ** self.matcher.gamma) *
+                              (-(1 - cls_prob + 1e-8).log()))
+            pos_cost_class = (self.matcher.alpha * ((1 - cls_prob) ** self.matcher.gamma) *
+                              (-(cls_prob + 1e-8).log()))
+            cost_class = pos_cost_class - neg_cost_class
+            cost_bbox = (pred_bboxes_i.unsqueeze(1) - gt_bboxes_i.unsqueeze(0)).abs().sum(-1)
+            cost_giou = 1.0 - bbox_iou(pred_bboxes_i.unsqueeze(1),
+                                        gt_bboxes_i.unsqueeze(0),
+                                        xywh=True,
+                                        GIoU=True).squeeze(-1)
+            cost = (self.matcher.cost_gain['class'] * cost_class +
+                    self.matcher.cost_gain['bbox'] * cost_bbox +
+                    self.matcher.cost_gain['giou'] * cost_giou)
+            cost[cost.isnan() | cost.isinf()] = 1e6
+
+            src_indices, dst_indices = [], []
+            used_queries = torch.zeros(nq, dtype=torch.bool, device=device)
+            gt_counts = torch.zeros(num_gt, dtype=torch.long, device=device)
+            max_per_gt = min(self.dense_o2o_topk, nq)
+            for flat_idx in torch.argsort(cost.flatten()).tolist():
+                query_idx = flat_idx // num_gt
+                local_gt_idx = flat_idx % num_gt
+                if used_queries[query_idx] or gt_counts[local_gt_idx] >= max_per_gt:
+                    continue
+                used_queries[query_idx] = True
+                gt_counts[local_gt_idx] += 1
+                src_indices.append(query_idx)
+                dst_indices.append(gt_start + local_gt_idx)
+                if int(gt_counts.sum().item()) >= num_gt * max_per_gt or bool((gt_counts >= max_per_gt).all()):
+                    break
+
+            match_indices.append((torch.tensor(src_indices, dtype=torch.long), torch.tensor(dst_indices,
+                                                                                            dtype=torch.long)))
+        return match_indices
+
     def _get_loss(self,
                   pred_bboxes,
                   pred_scores,
@@ -335,6 +399,21 @@ class DETRLoss(nn.Module):
             total_loss.update(
                 self._get_loss_aux(pred_bboxes[:-1], pred_scores[:-1], gt_bboxes, gt_cls, gt_groups, match_indices,
                                    postfix))
+
+        if self.use_dense_o2o and postfix == '':
+            dense_match_indices = self._get_dense_o2o_indices(pred_bboxes[-1],
+                                                              pred_scores[-1],
+                                                              gt_bboxes,
+                                                              gt_cls,
+                                                              gt_groups)
+            dense_loss = self._get_loss(pred_bboxes[-1],
+                                        pred_scores[-1],
+                                        gt_bboxes,
+                                        gt_cls,
+                                        gt_groups,
+                                        postfix='_dense',
+                                        match_indices=dense_match_indices)
+            total_loss.update({k: v * self.dense_o2o_weight for k, v in dense_loss.items()})
 
         return total_loss
 
