@@ -22,7 +22,7 @@ from metrics_summary import save_detection_summary
 MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-AIFI-HiLo-HWD.yaml')
 DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sfchd_autodl.yaml')
 PRETRAIN_WEIGHT = os.getenv('PRETRAIN_WEIGHT', '')
-RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_aifi_hilo_hwd_sfchd')
+RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_aifi_hilo_hwd_focaler_giou_sfchd')
 EPOCHS = int(os.getenv('EPOCHS', '5'))  # 跑通后可用 EPOCHS=100 或 EPOCHS=300 正式训练
 BATCH = int(os.getenv('BATCH', '4'))
 WORKERS = int(os.getenv('WORKERS', '8'))
