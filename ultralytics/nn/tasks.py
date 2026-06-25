@@ -2,6 +2,7 @@
 
 from ultralytics.nn.backbone.lsnet import SKA
 import contextlib
+import os
 from copy import deepcopy
 from pathlib import Path
 
@@ -450,7 +451,21 @@ class RTDETRDetectionModel(DetectionModel):
         """Initialize the loss criterion for the RTDETRDetectionModel."""
         from ultralytics.models.utils.loss import RTDETRDetectionLoss
 
-        return RTDETRDetectionLoss(nc=self.nc, use_vfl=True, use_sl=False, use_emasl=False, use_svfl=False, use_emasvfl=False, use_mal=False)
+        return RTDETRDetectionLoss(nc=self.nc,
+                                   use_vfl=True,
+                                   use_sl=False,
+                                   use_emasl=False,
+                                   use_svfl=False,
+                                   use_emasvfl=False,
+                                   use_mal=False,
+                                   use_cbhe=os.getenv('CBHE_LOSS', '1') == '1',
+                                   cbhe_class_counts=os.getenv(
+                                       'CBHE_CLASS_COUNTS',
+                                       '13528,11378,626,11781,961,896,1053'),
+                                   cbhe_beta=float(os.getenv('CBHE_BETA', '0.9999')),
+                                   cbhe_min_weight=float(os.getenv('CBHE_MIN_WEIGHT', '0.7')),
+                                   cbhe_max_weight=float(os.getenv('CBHE_MAX_WEIGHT', '1.6')),
+                                   cbhe_hard_gamma=float(os.getenv('CBHE_HARD_GAMMA', '0.25')))
 
     def loss(self, batch, preds=None):
         """

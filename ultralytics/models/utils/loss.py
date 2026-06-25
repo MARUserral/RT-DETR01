@@ -42,6 +42,12 @@ class DETRLoss(nn.Module):
                  use_svfl=False, # SlideVarifocalLoss
                  use_emasvfl=False, # EMASlideVarifocalLoss
                  use_mal=False, # CVPR2025-DEIM MAL
+                 use_cbhe=False, # Class-Balanced Hard Example Varifocal Loss
+                 cbhe_class_counts=None,
+                 cbhe_beta=0.9999,
+                 cbhe_min_weight=0.5,
+                 cbhe_max_weight=2.0,
+                 cbhe_hard_gamma=0.5,
                  use_uni_match=False,
                  uni_match_ind=0):
         """
@@ -70,6 +76,11 @@ class DETRLoss(nn.Module):
         self.svfl = SlideVarifocalLoss() if use_svfl else None
         self.emasvfl = EMASlideVarifocalLoss() if use_emasvfl else None
         self.mal = MALoss() if use_mal else None
+        self.use_cbhe = use_cbhe
+        self.cbhe_hard_gamma = cbhe_hard_gamma
+        cbhe_class_weight = self._build_cbhe_class_weight(cbhe_class_counts, cbhe_beta,
+                                                          cbhe_min_weight, cbhe_max_weight)
+        self.register_buffer('cbhe_class_weight', cbhe_class_weight, persistent=False)
 
         self.use_uni_match = use_uni_match
         self.uni_match_ind = uni_match_ind
@@ -85,6 +96,40 @@ class DETRLoss(nn.Module):
         self.use_wiseiou = False
         if self.use_wiseiou:
             self.wiou_loss = WiseIouLoss(ltype='WIoU', monotonous=False, inner_iou=False, focaler_iou=False)
+
+    def _build_cbhe_class_weight(self, class_counts, beta, min_weight, max_weight):
+        """Build effective-number class weights for the class-balanced hard-example loss."""
+        if class_counts is None:
+            return torch.ones(self.nc, dtype=torch.float32)
+        if isinstance(class_counts, str):
+            class_counts = [float(x.strip()) for x in class_counts.split(',') if x.strip()]
+        if len(class_counts) != self.nc:
+            return torch.ones(self.nc, dtype=torch.float32)
+
+        counts = torch.as_tensor(class_counts, dtype=torch.float32).clamp_min(1.0)
+        beta = float(beta)
+        if beta <= 0.0 or beta >= 1.0:
+            weights = counts.mean() / counts
+        else:
+            weights = (1.0 - beta) / (1.0 - torch.pow(torch.tensor(beta, dtype=torch.float32), counts))
+        weights = weights / weights.mean().clamp_min(1e-9)
+        return weights.clamp(float(min_weight), float(max_weight))
+
+    def _get_cbhe_varifocal_loss(self, pred_scores, gt_scores, one_hot, alpha=0.75, gamma=2.0):
+        """Class-balanced hard-example variant of Varifocal Loss.
+
+        The class-balanced factor focuses positive supervision on minority classes, while
+        the hard-example factor increases positive loss for low-confidence matched targets.
+        """
+        class_weight = self.cbhe_class_weight.to(device=pred_scores.device, dtype=pred_scores.dtype).view(1, 1, -1)
+        pred_prob = pred_scores.sigmoid()
+        base_weight = alpha * pred_prob.pow(gamma) * (1 - one_hot) + gt_scores * one_hot
+        class_factor = 1.0 + (class_weight - 1.0) * one_hot
+        hard_factor = 1.0 + self.cbhe_hard_gamma * (1.0 - pred_prob).pow(gamma) * one_hot
+        with torch.cuda.amp.autocast(enabled=False):
+            loss = (F.binary_cross_entropy_with_logits(pred_scores.float(), gt_scores.float(), reduction='none') *
+                    base_weight.float() * class_factor.float() * hard_factor.float()).mean(1).sum()
+        return loss
 
     def _get_loss_class(self, pred_scores, targets, gt_scores, num_gts, postfix=''):
         """Computes the classification loss based on predictions, target values, and ground truth scores."""
@@ -121,7 +166,9 @@ class DETRLoss(nn.Module):
             loss_cls /= max(num_gts, 1) / nq
         elif self.fl:
             if num_gts:
-                if self.vfl:
+                if self.vfl and self.use_cbhe:
+                    loss_cls = self._get_cbhe_varifocal_loss(pred_scores, gt_scores, one_hot)
+                elif self.vfl:
                     loss_cls = self.vfl(pred_scores, gt_scores, one_hot)
                 elif self.mal:
                     loss_cls = self.mal(pred_scores, gt_scores, one_hot)
