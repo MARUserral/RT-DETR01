@@ -463,9 +463,10 @@ class RTDETRDetectionModel(DetectionModel):
                                        'CBHE_CLASS_COUNTS',
                                        '13528,11378,626,11781,961,896,1053'),
                                    cbhe_beta=float(os.getenv('CBHE_BETA', '0.9999')),
-                                   cbhe_min_weight=float(os.getenv('CBHE_MIN_WEIGHT', '0.7')),
-                                   cbhe_max_weight=float(os.getenv('CBHE_MAX_WEIGHT', '1.6')),
-                                   cbhe_hard_gamma=float(os.getenv('CBHE_HARD_GAMMA', '0.25')))
+                                   cbhe_min_weight=float(os.getenv('CBHE_MIN_WEIGHT', '0.8')),
+                                   cbhe_max_weight=float(os.getenv('CBHE_MAX_WEIGHT', '1.4')),
+                                   cbhe_hard_gamma=float(os.getenv('CBHE_HARD_GAMMA', '0.15')),
+                                   cbhe_quality_power=float(os.getenv('CBHE_QUALITY_POWER', '0.5')))
 
     def loss(self, batch, preds=None):
         """

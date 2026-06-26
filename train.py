@@ -32,9 +32,10 @@ VAL_SPLIT = os.getenv('VAL_SPLIT', 'val')
 CBHE_LOSS = os.getenv('CBHE_LOSS', '1')
 CBHE_CLASS_COUNTS = os.getenv('CBHE_CLASS_COUNTS', '13528,11378,626,11781,961,896,1053')
 CBHE_BETA = os.getenv('CBHE_BETA', '0.9999')
-CBHE_MIN_WEIGHT = os.getenv('CBHE_MIN_WEIGHT', '0.7')
-CBHE_MAX_WEIGHT = os.getenv('CBHE_MAX_WEIGHT', '1.6')
-CBHE_HARD_GAMMA = os.getenv('CBHE_HARD_GAMMA', '0.25')
+CBHE_MIN_WEIGHT = os.getenv('CBHE_MIN_WEIGHT', '0.8')
+CBHE_MAX_WEIGHT = os.getenv('CBHE_MAX_WEIGHT', '1.4')
+CBHE_HARD_GAMMA = os.getenv('CBHE_HARD_GAMMA', '0.15')
+CBHE_QUALITY_POWER = os.getenv('CBHE_QUALITY_POWER', '0.5')
 
 if __name__ == '__main__':
     print(f'Model config: {MODEL_CONFIG}')
@@ -42,7 +43,8 @@ if __name__ == '__main__':
     print(f'Run name: {RUN_NAME}, epochs: {EPOCHS}, batch: {BATCH}, workers: {WORKERS}, device: {DEVICE}')
     print(f'CBHE loss: {CBHE_LOSS}')
     print(f'CBHE counts: {CBHE_CLASS_COUNTS}, beta: {CBHE_BETA}, weight range: '
-          f'[{CBHE_MIN_WEIGHT}, {CBHE_MAX_WEIGHT}], hard gamma: {CBHE_HARD_GAMMA}')
+          f'[{CBHE_MIN_WEIGHT}, {CBHE_MAX_WEIGHT}], hard gamma: {CBHE_HARD_GAMMA}, '
+          f'quality power: {CBHE_QUALITY_POWER}')
     model = RTDETR(MODEL_CONFIG)
     if PRETRAIN_WEIGHT:
         if not os.path.exists(PRETRAIN_WEIGHT):
