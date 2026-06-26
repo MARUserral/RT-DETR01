@@ -5,7 +5,7 @@ from pathlib import Path
 # os.environ["CUDA_VISIBLE_DEVICES"]="0"     # 代表用第一张卡进行训练  0：第一张卡 1：第二张卡
 # 多卡训练参考<使用教程.md>下方常见错误和解决方案
 warnings.filterwarnings('ignore')
-from ultralytics import RTDETR
+from ultralytics import RTDETR, YOLO
 from metrics_summary import save_detection_summary
 
 # 深度学习炼丹必备必看必须知道的小技巧！https://www.bilibili.com/video/BV1q3SZYsExc/
@@ -19,10 +19,15 @@ from metrics_summary import save_detection_summary
 # 现版本中保存模型会比之前的大一倍，原因是因为之前保存模型的格式是fp16，但是fp16可能会导致部分模型在训练中精度正常
 # 但是在val.py的时候精度为0，所以统一改成fp32，原则上没影响，只是存储的位数变多了。
 
-MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-AIFI-HiLo-HWD.yaml')
+MODEL_TYPE = os.getenv('MODEL_TYPE', 'yolo').lower()
+IS_YOLO = MODEL_TYPE in ('yolo', 'yolov8')
+DEFAULT_MODEL_CONFIG = 'yolov8s.pt' if IS_YOLO else 'ultralytics/cfg/models/rt-detr/rtdetr-AIFI-HiLo-HWD.yaml'
+DEFAULT_RUN_NAME = 'yolov8s_sfchd_b16_100e' if IS_YOLO else 'rtdetr_aifi_hilo_hwd_cbhe_vfl_sfchd'
+
+MODEL_CONFIG = os.getenv('MODEL_CONFIG', DEFAULT_MODEL_CONFIG)
 DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sfchd_autodl.yaml')
 PRETRAIN_WEIGHT = os.getenv('PRETRAIN_WEIGHT', '')
-RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_aifi_hilo_hwd_cbhe_vfl_sfchd')
+RUN_NAME = os.getenv('RUN_NAME', DEFAULT_RUN_NAME)
 EPOCHS = int(os.getenv('EPOCHS', '5'))  # 跑通后可用 EPOCHS=100 或 EPOCHS=300 正式训练
 BATCH = int(os.getenv('BATCH', '4'))
 WORKERS = int(os.getenv('WORKERS', '8'))
@@ -37,15 +42,29 @@ CBHE_MAX_WEIGHT = os.getenv('CBHE_MAX_WEIGHT', '1.4')
 CBHE_HARD_GAMMA = os.getenv('CBHE_HARD_GAMMA', '0.15')
 CBHE_QUALITY_POWER = os.getenv('CBHE_QUALITY_POWER', '0.5')
 
+
+def build_model(model_path):
+    if MODEL_TYPE in ('yolo', 'yolov8'):
+        return YOLO(model_path)
+    if MODEL_TYPE in ('rtdetr', 'rt-detr'):
+        return RTDETR(model_path)
+    raise ValueError(f'Unsupported MODEL_TYPE={MODEL_TYPE}. Use yolo or rtdetr.')
+
+
 if __name__ == '__main__':
+    print(f'Model type: {MODEL_TYPE}')
     print(f'Model config: {MODEL_CONFIG}')
     print(f'Data config: {DATA_CONFIG}')
     print(f'Run name: {RUN_NAME}, epochs: {EPOCHS}, batch: {BATCH}, workers: {WORKERS}, device: {DEVICE}')
-    print(f'CBHE loss: {CBHE_LOSS}')
-    print(f'CBHE counts: {CBHE_CLASS_COUNTS}, beta: {CBHE_BETA}, weight range: '
-          f'[{CBHE_MIN_WEIGHT}, {CBHE_MAX_WEIGHT}], hard gamma: {CBHE_HARD_GAMMA}, '
-          f'quality power: {CBHE_QUALITY_POWER}')
-    model = RTDETR(MODEL_CONFIG)
+    if MODEL_TYPE in ('rtdetr', 'rt-detr'):
+        print(f'CBHE loss: {CBHE_LOSS}')
+        print(f'CBHE counts: {CBHE_CLASS_COUNTS}, beta: {CBHE_BETA}, weight range: '
+              f'[{CBHE_MIN_WEIGHT}, {CBHE_MAX_WEIGHT}], hard gamma: {CBHE_HARD_GAMMA}, '
+              f'quality power: {CBHE_QUALITY_POWER}')
+    else:
+        print('CBHE loss is only used by the RT-DETR custom loss path; YOLOv8s uses the standard YOLO loss.')
+
+    model = build_model(MODEL_CONFIG)
     if PRETRAIN_WEIGHT:
         if not os.path.exists(PRETRAIN_WEIGHT):
             raise FileNotFoundError(f'PRETRAIN_WEIGHT does not exist: {PRETRAIN_WEIGHT}')
@@ -70,7 +89,7 @@ if __name__ == '__main__':
         if not os.path.exists(model_path):
             model_path = train_save_dir / 'weights' / 'last.pt'
         print(f'Running final quantitative evaluation with {model_path}...')
-        eval_model = RTDETR(str(model_path))
+        eval_model = build_model(str(model_path))
         result = eval_model.val(data=DATA_CONFIG,
                                 split=VAL_SPLIT,
                                 imgsz=640,
