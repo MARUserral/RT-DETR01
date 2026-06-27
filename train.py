@@ -21,8 +21,8 @@ from metrics_summary import save_detection_summary
 
 MODEL_TYPE = os.getenv('MODEL_TYPE', 'yolo').lower()
 IS_YOLO = MODEL_TYPE in ('yolo', 'yolov8')
-DEFAULT_MODEL_CONFIG = 'yolov8m.pt' if IS_YOLO else 'ultralytics/cfg/models/rt-detr/rtdetr-AIFI-HiLo-HWD.yaml'
-DEFAULT_RUN_NAME = 'yolov8m_sfchd_b16_100e' if IS_YOLO else 'rtdetr_aifi_hilo_hwd_cbhe_vfl_sfchd'
+DEFAULT_MODEL_CONFIG = 'yolov5su.pt' if IS_YOLO else 'ultralytics/cfg/models/rt-detr/rtdetr-AIFI-HiLo-HWD.yaml'
+DEFAULT_RUN_NAME = 'yolov5s_sfchd_b16_100e' if IS_YOLO else 'rtdetr_aifi_hilo_hwd_cbhe_vfl_sfchd'
 
 MODEL_CONFIG = os.getenv('MODEL_CONFIG', DEFAULT_MODEL_CONFIG)
 DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sfchd_autodl.yaml')
@@ -62,7 +62,7 @@ if __name__ == '__main__':
               f'[{CBHE_MIN_WEIGHT}, {CBHE_MAX_WEIGHT}], hard gamma: {CBHE_HARD_GAMMA}, '
               f'quality power: {CBHE_QUALITY_POWER}')
     else:
-        print('CBHE loss is only used by the RT-DETR custom loss path; YOLOv8m uses the standard YOLO loss.')
+        print('CBHE loss is only used by the RT-DETR custom loss path; YOLOv5s uses the standard YOLO loss.')
 
     model = build_model(MODEL_CONFIG)
     if PRETRAIN_WEIGHT:
