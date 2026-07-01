@@ -19,17 +19,17 @@ from metrics_summary import save_detection_summary
 # 现版本中保存模型会比之前的大一倍，原因是因为之前保存模型的格式是fp16，但是fp16可能会导致部分模型在训练中精度正常
 # 但是在val.py的时候精度为0，所以统一改成fp32，原则上没影响，只是存储的位数变多了。
 
-MODEL_TYPE = os.getenv('MODEL_TYPE', 'yolo').lower()
+MODEL_TYPE = os.getenv('MODEL_TYPE', 'rtdetr').lower()
 IS_YOLO = MODEL_TYPE in ('yolo', 'yolov8')
-DEFAULT_MODEL_CONFIG = 'yolov5su.pt' if IS_YOLO else 'ultralytics/cfg/models/rt-detr/rtdetr-AIFI-HiLo-HWD.yaml'
-DEFAULT_RUN_NAME = 'yolov5s_sfchd_b16_100e' if IS_YOLO else 'rtdetr_aifi_hilo_hwd_cbhe_vfl_sfchd'
+DEFAULT_MODEL_CONFIG = 'yolov5su.pt' if IS_YOLO else 'ultralytics/cfg/models/rt-detr/rtdetr-AIFI-HiLo.yaml'
+DEFAULT_RUN_NAME = 'yolov5s_sfchd_b16_100e' if IS_YOLO else 'rtdetr_aifi_hilo_cbhe_vfl_sfchd_b16_100e'
 
 MODEL_CONFIG = os.getenv('MODEL_CONFIG', DEFAULT_MODEL_CONFIG)
 DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sfchd_autodl.yaml')
-PRETRAIN_WEIGHT = os.getenv('PRETRAIN_WEIGHT', '')
+PRETRAIN_WEIGHT = os.getenv('PRETRAIN_WEIGHT', '' if IS_YOLO else 'weights/rtdetr-r18.pt')
 RUN_NAME = os.getenv('RUN_NAME', DEFAULT_RUN_NAME)
-EPOCHS = int(os.getenv('EPOCHS', '5'))  # 跑通后可用 EPOCHS=100 或 EPOCHS=300 正式训练
-BATCH = int(os.getenv('BATCH', '4'))
+EPOCHS = int(os.getenv('EPOCHS', '100'))  # 跑通后可用 EPOCHS=100 或 EPOCHS=300 正式训练
+BATCH = int(os.getenv('BATCH', '16'))
 WORKERS = int(os.getenv('WORKERS', '8'))
 DEVICE = os.getenv('DEVICE', '0')
 FINAL_EVAL = os.getenv('FINAL_EVAL', '1') == '1'
