@@ -388,6 +388,8 @@ def main() -> None:
     device = resolve_device(args.device)
     model = attempt_load_weights_fn(args.weights, device=device)
     model.eval()
+    for param in model.parameters():
+        param.requires_grad_(args.method == "gradcam")
     names = getattr(model, "names", {})
 
     if args.list_layers:
@@ -413,6 +415,8 @@ def main() -> None:
         for image_path in images:
             print(f"Processing {image_path}")
             orig_rgb, image_float, tensor, orig_size = tensor_from_image(image_path, args.imgsz, device)
+            if args.method == "gradcam":
+                tensor.requires_grad_(True)
             hooks.clear()
             model.zero_grad(set_to_none=True)
 
@@ -422,6 +426,11 @@ def main() -> None:
                 scores = pred[:, 4:].max(dim=1).values
                 topk = min(args.target_topk, scores.numel())
                 target = scores.topk(topk).values.sum()
+                if not target.requires_grad:
+                    raise RuntimeError(
+                        "Grad-CAM target has no gradient. Try --method eigencam, "
+                        "or use a different --layers setting."
+                    )
                 target.backward(retain_graph=False)
                 cams = []
                 for idx in layer_indices:
