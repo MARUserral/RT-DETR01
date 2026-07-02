@@ -143,6 +143,16 @@ wandb/
 tests/
 .DS_Store
 
+# Paper/local generated artifacts
+paper_outputs/
+tmp/
+*.docx
+*.xlsx
+*.csv
+*.inspect.ndjson
+ppt绘图区*.pptx
+论文初稿*.md
+
 # Neural Network weights -----------------------------------------------------------------------------------------------
 weights/
 *.weights
