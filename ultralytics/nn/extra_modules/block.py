@@ -107,6 +107,7 @@ __all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'BasicB
            'C3_Ortho', 'C2f_Ortho', 'SPDConv', 'BasicBlock_WTConv', 'BottleNeck_WTConv',
            'C3_DySnakeConv', 'C2f_DySnakeConv', 'BasicBlock_DySnakeConv', 'BottleNeck_DySnakeConv',
            'C3_Faster', 'C2f_Faster', 'C3_Faster_EMA', 'C2f_Faster_EMA', 'C3_Faster_Rep', 'C2f_Faster_Rep', 'C3_Faster_Rep_EMA', 'C2f_Faster_Rep_EMA',
+           'DPEStem', 'BasicBlock_DPE',
            'BasicBlock_PConv', 'BottleNeck_PConv', 'BasicBlock_PConv_Rep', 'BottleNeck_PConv_Rep', 'BasicBlock_Faster_Block', 'BottleNeck_Faster_Block',
            'BasicBlock_Faster_Block_EMA', 'BottleNeck_Faster_Block_EMA', 'BasicBlock_Faster_Block_Rep', 'BottleNeck_Faster_Block_Rep', 'BasicBlock_Faster_Block_Rep_EMA', 'BottleNeck_Faster_Block_Rep_EMA',
            'C3_AKConv', 'C2f_AKConv', 'BasicBlock_AKConv', 'BottleNeck_AKConv', 'AKConv', 'RFAConv', 'RFCBAMConv', 'RFCAConv',
@@ -1327,6 +1328,65 @@ class BottleNeck_DySnakeConv(BottleNeck):
 ######################################## DySnakeConv end ########################################
 
 ######################################## FasterBlock start ########################################
+
+class DPEStem(nn.Module):
+    """Detail-preserving edge stem for safety-equipment targets.
+
+    The module keeps the ResNet-style stem interface while injecting two shallow
+    cues that are useful for helmets, heads and blurred clothes: Scharr edges
+    and local contrast.
+    """
+    def __init__(self, ch_in, ch_out, kernel_size=3, stride=2, padding=None, bias=False, act='relu'):
+        super().__init__()
+        self.base = ConvNormLayer(ch_in, ch_out, kernel_size, stride, padding, bias, act)
+        self.edge_pool = nn.AvgPool2d(stride, stride) if stride > 1 else nn.Identity()
+        self.contrast_pool = nn.AvgPool2d(stride, stride) if stride > 1 else nn.Identity()
+        self.edge_proj = ConvNormLayer(1, ch_out, 3, 1, act=act)
+        self.contrast_proj = ConvNormLayer(1, ch_out, 3, 1, act=act)
+        self.fuse = ConvNormLayer(ch_out * 3, ch_out, 1, 1, act=act)
+
+        scharr_x = torch.tensor([[-3., 0., 3.], [-10., 0., 10.], [-3., 0., 3.]]).view(1, 1, 3, 3)
+        scharr_y = torch.tensor([[-3., -10., -3.], [0., 0., 0.], [3., 10., 3.]]).view(1, 1, 3, 3)
+        self.register_buffer('scharr_x', scharr_x, persistent=False)
+        self.register_buffer('scharr_y', scharr_y, persistent=False)
+
+    def forward(self, x):
+        base = self.base(x)
+        gray = x.mean(dim=1, keepdim=True)
+        weight_x = self.scharr_x.to(dtype=x.dtype)
+        weight_y = self.scharr_y.to(dtype=x.dtype)
+        edge = F.conv2d(gray, weight_x, padding=1).abs() + F.conv2d(gray, weight_y, padding=1).abs()
+        edge = self.edge_proj(self.edge_pool(edge))
+
+        contrast = (gray - F.avg_pool2d(gray, 3, 1, 1)).abs()
+        contrast = self.contrast_proj(self.contrast_pool(contrast))
+        return self.fuse(torch.cat((base, edge, contrast), dim=1))
+
+
+class DetailContextMixer(nn.Module):
+    """Mix partial-channel detail extraction with lightweight local context."""
+    def __init__(self, ch, act='relu', n_div=4):
+        super().__init__()
+        self.detail = Partial_conv3(ch, n_div=n_div)
+        self.context = nn.Sequential(
+            nn.Conv2d(ch, ch, 5, 1, 2, groups=ch, bias=False),
+            nn.BatchNorm2d(ch),
+            get_activation(act)
+        )
+        self.fuse = ConvNormLayer(ch * 2, ch, 1, 1, act=None)
+
+    def forward(self, x):
+        detail = self.detail(x)
+        context = self.context(x)
+        return self.fuse(torch.cat((detail, context), dim=1))
+
+
+class BasicBlock_DPE(BasicBlock):
+    """BasicBlock with detail-preserving partial-channel mixing."""
+    def __init__(self, ch_in, ch_out, stride, shortcut, act='relu', variant='d'):
+        super().__init__(ch_in, ch_out, stride, shortcut, act, variant)
+        self.branch2b = DetailContextMixer(ch_out, act=act)
+
 
 class Partial_conv3(nn.Module):
     def __init__(self, dim, n_div=4, forward='split_cat'):
