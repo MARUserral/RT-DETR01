@@ -14,11 +14,11 @@ backbone:
   - [-1, 1, ConvNormLayer, [64, 3, 1, None, False, 'relu']] # 2
   - [-1, 1, nn.MaxPool2d, [3, 2, 1]] # 3-P2/4
 
-  # [ch_out, block_type, block_nums, stage_num, act, variant]
-  - [-1, 1, Blocks, [64, BasicBlock_DPE, 2, 2, 'relu']] # 4
-  - [-1, 1, Blocks, [128, BasicBlock_DPE, 2, 3, 'relu']] # 5-P3/8
-  - [-1, 1, Blocks, [256, BasicBlock_DPE, 2, 4, 'relu']] # 6-P4/16
-  - [-1, 1, Blocks, [512, BasicBlock_DPE, 2, 5, 'relu']] # 7-P5/32
+  # [ch_out, block_nums, stage_num, act, expansion]
+  - [-1, 1, DPECSPStage, [64, 2, 2, 'relu', 0.5]] # 4
+  - [-1, 1, DPECSPStage, [128, 2, 3, 'relu', 0.5]] # 5-P3/8
+  - [-1, 1, DPECSPStage, [256, 2, 4, 'relu', 0.5]] # 6-P4/16
+  - [-1, 1, DPECSPStage, [512, 2, 5, 'relu', 0.5]] # 7-P5/32
 
 head:
   - [-1, 1, Conv, [256, 1, 1, None, 1, 1, False]]  # 8 input_proj.2

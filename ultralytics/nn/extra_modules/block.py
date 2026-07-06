@@ -107,7 +107,7 @@ __all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'BasicB
            'C3_Ortho', 'C2f_Ortho', 'SPDConv', 'BasicBlock_WTConv', 'BottleNeck_WTConv',
            'C3_DySnakeConv', 'C2f_DySnakeConv', 'BasicBlock_DySnakeConv', 'BottleNeck_DySnakeConv',
            'C3_Faster', 'C2f_Faster', 'C3_Faster_EMA', 'C2f_Faster_EMA', 'C3_Faster_Rep', 'C2f_Faster_Rep', 'C3_Faster_Rep_EMA', 'C2f_Faster_Rep_EMA',
-           'DPEStem', 'BasicBlock_DPE',
+           'DPEStem', 'BasicBlock_DPE', 'DPECSPStage',
            'BasicBlock_PConv', 'BottleNeck_PConv', 'BasicBlock_PConv_Rep', 'BottleNeck_PConv_Rep', 'BasicBlock_Faster_Block', 'BottleNeck_Faster_Block',
            'BasicBlock_Faster_Block_EMA', 'BottleNeck_Faster_Block_EMA', 'BasicBlock_Faster_Block_Rep', 'BottleNeck_Faster_Block_Rep', 'BasicBlock_Faster_Block_Rep_EMA', 'BottleNeck_Faster_Block_Rep_EMA',
            'C3_AKConv', 'C2f_AKConv', 'BasicBlock_AKConv', 'BottleNeck_AKConv', 'AKConv', 'RFAConv', 'RFCBAMConv', 'RFCAConv',
@@ -1386,6 +1386,27 @@ class BasicBlock_DPE(BasicBlock):
     def __init__(self, ch_in, ch_out, stride, shortcut, act='relu', variant='d'):
         super().__init__(ch_in, ch_out, stride, shortcut, act, variant)
         self.branch2b = DetailContextMixer(ch_out, act=act)
+
+
+class DPECSPStage(nn.Module):
+    """CSP-style stage built from detail-preserving blocks."""
+    def __init__(self, ch_in, ch_out, count, stage_num, act='relu', e=0.5):
+        super().__init__()
+        stride = 2 if stage_num != 2 else 1
+        hidden = max(int(ch_out * e), 16)
+        self.down = ConvNormLayer(ch_in, ch_out, 3, stride, act=act)
+        self.part_detail = ConvNormLayer(ch_out, hidden, 1, 1, act=act)
+        self.part_short = ConvNormLayer(ch_out, hidden, 1, 1, act=act)
+        self.blocks = nn.Sequential(
+            *(BasicBlock_DPE(hidden, hidden, 1, True, act=act) for _ in range(count))
+        )
+        self.fuse = ConvNormLayer(hidden * 2, ch_out, 1, 1, act=act)
+
+    def forward(self, x):
+        x = self.down(x)
+        detail = self.blocks(self.part_detail(x))
+        shortcut = self.part_short(x)
+        return self.fuse(torch.cat((detail, shortcut), dim=1))
 
 
 class Partial_conv3(nn.Module):
