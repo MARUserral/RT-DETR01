@@ -106,6 +106,7 @@ __all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'BasicB
            'BasicBlock_Attention', 'BottleNeck_Attention', 'HGBlock_Attention', 'C3_Attention', 'C2f_Attention',
            'C3_Ortho', 'C2f_Ortho', 'SPDConv', 'BasicBlock_WTConv', 'BottleNeck_WTConv',
            'C3_DySnakeConv', 'C2f_DySnakeConv', 'BasicBlock_DySnakeConv', 'BottleNeck_DySnakeConv',
+           'ETEStem', 'BasicBlock_ETE', 'BasicBlock_MSRF', 'BasicBlock_FSE',
            'C3_Faster', 'C2f_Faster', 'C3_Faster_EMA', 'C2f_Faster_EMA', 'C3_Faster_Rep', 'C2f_Faster_Rep', 'C3_Faster_Rep_EMA', 'C2f_Faster_Rep_EMA',
            'BasicBlock_PConv', 'BottleNeck_PConv', 'BasicBlock_PConv_Rep', 'BottleNeck_PConv_Rep', 'BasicBlock_Faster_Block', 'BottleNeck_Faster_Block',
            'BasicBlock_Faster_Block_EMA', 'BottleNeck_Faster_Block_EMA', 'BasicBlock_Faster_Block_Rep', 'BottleNeck_Faster_Block_Rep', 'BasicBlock_Faster_Block_Rep_EMA', 'BottleNeck_Faster_Block_Rep_EMA',
@@ -1325,6 +1326,158 @@ class BottleNeck_DySnakeConv(BottleNeck):
         )
 
 ######################################## DySnakeConv end ########################################
+
+######################################## precision backbone blocks start ########################################
+
+class ETEStem(nn.Module):
+    """Edge-texture enhanced stem for safety-protection detail perception."""
+
+    def __init__(self, ch_in, ch_out, kernel_size=3, stride=2, padding=None, bias=False, act='relu'):
+        super().__init__()
+        self.base = ConvNormLayer(ch_in, ch_out, kernel_size, stride, padding, bias, act)
+        self.edge_pool = nn.AvgPool2d(stride, stride) if stride > 1 else nn.Identity()
+        self.texture_pool = nn.AvgPool2d(stride, stride) if stride > 1 else nn.Identity()
+        self.edge_proj = ConvNormLayer(1, ch_out, 3, 1, act=act)
+        self.texture_proj = ConvNormLayer(1, ch_out, 3, 1, act=act)
+        self.fuse = ConvNormLayer(ch_out * 3, ch_out, 1, 1, act=act)
+
+        scharr_x = torch.tensor([[-3., 0., 3.], [-10., 0., 10.], [-3., 0., 3.]]).view(1, 1, 3, 3)
+        scharr_y = torch.tensor([[-3., -10., -3.], [0., 0., 0.], [3., 10., 3.]]).view(1, 1, 3, 3)
+        self.register_buffer('scharr_x', scharr_x, persistent=False)
+        self.register_buffer('scharr_y', scharr_y, persistent=False)
+
+    def forward(self, x):
+        base = self.base(x)
+        gray = x.mean(dim=1, keepdim=True)
+        weight_x = self.scharr_x.to(dtype=x.dtype)
+        weight_y = self.scharr_y.to(dtype=x.dtype)
+        edge = F.conv2d(gray, weight_x, padding=1).abs() + F.conv2d(gray, weight_y, padding=1).abs()
+        edge = self.edge_proj(self.edge_pool(edge))
+        texture = (gray - F.avg_pool2d(gray, 3, 1, 1)).abs()
+        texture = self.texture_proj(self.texture_pool(texture))
+        return self.fuse(torch.cat((base, edge, texture), dim=1))
+
+
+class EdgeTextureMixer(nn.Module):
+    """Depthwise edge-texture mixer used inside RT-DETR residual blocks."""
+
+    def __init__(self, ch, act='relu'):
+        super().__init__()
+        hidden = max(ch // 4, 16)
+        self.edge = nn.Sequential(
+            nn.Conv2d(ch, ch, 3, 1, 1, groups=ch, bias=False),
+            nn.BatchNorm2d(ch),
+            get_activation(act)
+        )
+        self.texture = nn.Sequential(
+            nn.Conv2d(ch, ch, 5, 1, 2, groups=ch, bias=False),
+            nn.BatchNorm2d(ch),
+            get_activation(act)
+        )
+        self.gate = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            nn.Conv2d(ch, hidden, 1),
+            get_activation(act),
+            nn.Conv2d(hidden, ch * 2, 1),
+            nn.Sigmoid()
+        )
+        self.fuse = ConvNormLayer(ch * 2, ch, 1, 1, act=None)
+
+    def forward(self, x):
+        edge = self.edge(x)
+        texture = self.texture(x)
+        edge_gate, texture_gate = self.gate(x).chunk(2, dim=1)
+        return self.fuse(torch.cat((edge * edge_gate, texture * texture_gate), dim=1))
+
+
+class BasicBlock_ETE(BasicBlock):
+    """BasicBlock with edge-texture enhanced spatial mixing."""
+
+    def __init__(self, ch_in, ch_out, stride, shortcut, act='relu', variant='d'):
+        super().__init__(ch_in, ch_out, stride, shortcut, act, variant)
+        self.branch2b = EdgeTextureMixer(ch_out, act=act)
+
+
+class MultiScaleRFMixer(nn.Module):
+    """Multi-scale receptive-field mixer for stronger backbone semantics."""
+
+    def __init__(self, ch, act='relu'):
+        super().__init__()
+        hidden = max(ch // 4, 16)
+        self.branch3 = nn.Sequential(
+            nn.Conv2d(ch, ch, 3, 1, 1, groups=ch, bias=False),
+            nn.BatchNorm2d(ch),
+            get_activation(act)
+        )
+        self.branch5 = nn.Sequential(
+            nn.Conv2d(ch, ch, 5, 1, 2, groups=ch, bias=False),
+            nn.BatchNorm2d(ch),
+            get_activation(act)
+        )
+        self.branch_dilated = nn.Sequential(
+            nn.Conv2d(ch, ch, 3, 1, 2, dilation=2, groups=ch, bias=False),
+            nn.BatchNorm2d(ch),
+            get_activation(act)
+        )
+        self.fuse = ConvNormLayer(ch * 3, ch, 1, 1, act=act)
+        self.context = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            nn.Conv2d(ch, hidden, 1),
+            get_activation(act),
+            nn.Conv2d(hidden, ch, 1),
+            nn.Sigmoid()
+        )
+        self.out = ConvNormLayer(ch, ch, 3, 1, act=None)
+
+    def forward(self, x):
+        y = self.fuse(torch.cat((self.branch3(x), self.branch5(x), self.branch_dilated(x)), dim=1))
+        return self.out(y * self.context(y))
+
+
+class BasicBlock_MSRF(BasicBlock):
+    """BasicBlock with multi-scale receptive-field feature mixing."""
+
+    def __init__(self, ch_in, ch_out, stride, shortcut, act='relu', variant='d'):
+        super().__init__(ch_in, ch_out, stride, shortcut, act, variant)
+        self.branch2b = MultiScaleRFMixer(ch_out, act=act)
+
+
+class FrequencySpatialMixer(nn.Module):
+    """Frequency-spatial mixer that separates low-frequency structure and high-frequency detail."""
+
+    def __init__(self, ch, act='relu'):
+        super().__init__()
+        self.spatial = nn.Sequential(
+            nn.Conv2d(ch, ch, 3, 1, 1, groups=ch, bias=False),
+            nn.BatchNorm2d(ch),
+            get_activation(act)
+        )
+        self.low = nn.Sequential(
+            nn.Conv2d(ch, ch, 3, 1, 1, groups=ch, bias=False),
+            nn.BatchNorm2d(ch),
+            get_activation(act)
+        )
+        self.high = nn.Sequential(
+            nn.Conv2d(ch, ch, 3, 1, 1, groups=ch, bias=False),
+            nn.BatchNorm2d(ch),
+            get_activation(act)
+        )
+        self.fuse = ConvNormLayer(ch * 3, ch, 1, 1, act=None)
+
+    def forward(self, x):
+        low = F.avg_pool2d(x, 3, 1, 1)
+        high = x - low
+        return self.fuse(torch.cat((self.spatial(x), self.low(low), self.high(high)), dim=1))
+
+
+class BasicBlock_FSE(BasicBlock):
+    """BasicBlock with frequency-spatial enhanced feature mixing."""
+
+    def __init__(self, ch_in, ch_out, stride, shortcut, act='relu', variant='d'):
+        super().__init__(ch_in, ch_out, stride, shortcut, act, variant)
+        self.branch2b = FrequencySpatialMixer(ch_out, act=act)
+
+######################################## precision backbone blocks end ########################################
 
 ######################################## FasterBlock start ########################################
 
