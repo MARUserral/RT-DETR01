@@ -97,6 +97,7 @@ from ultralytics.utils.torch_utils import fuse_conv_and_bn, make_divisible
 from timm.layers import CondConv2d, DropPath, trunc_normal_, use_fused_attn, to_2tuple
 
 __all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'HFRBlock', 'HFRStage',
+           'HFRDBlock', 'HFRDStage',
            'BasicBlock_Ortho', 'BottleNeck_Ortho',
            'C3_DCNv2_Dynamic', 'C2f_DCNv2_Dynamic', 'BasicBlock_DCNv2_Dynamic', 'BottleNeck_DCNv2_Dynamic',
            'C3_DCNv2', 'C2f_DCNv2', 'BasicBlock_DCNv2', 'BottleNeck_DCNv2',
@@ -1371,6 +1372,31 @@ class HFRStage(nn.Module):
         stride = 1 if stage_num == 2 else 2
         blocks = [BasicBlock(ch_in, ch_out, stride, False, act, variant)]
         blocks.extend(HFRBlock(ch_out, ch_out, 1, True, act, variant) for _ in range(1, count))
+        self.blocks = nn.Sequential(*blocks)
+
+    def forward(self, x):
+        return self.blocks(x)
+
+
+class HFRDBlock(HFRBlock):
+    """HFR block with deformable sampling in the high-frequency detail branch."""
+
+    def __init__(self, ch_in, ch_out, stride, shortcut, act='relu', variant='d'):
+        super().__init__(ch_in, ch_out, stride, shortcut, act, variant)
+        self.detail_conv = DCNv2(ch_in, ch_out, 3, stride=stride, act=None)
+
+
+class HFRDStage(nn.Module):
+    """ResNet stage that applies deformable HFR after its transition block."""
+
+    def __init__(self, ch_in, ch_out, count, stage_num, act='relu', variant='d'):
+        super().__init__()
+        if count < 1:
+            raise ValueError('HFRDStage requires at least one residual block.')
+
+        stride = 1 if stage_num == 2 else 2
+        blocks = [BasicBlock(ch_in, ch_out, stride, False, act, variant)]
+        blocks.extend(HFRDBlock(ch_out, ch_out, 1, True, act, variant) for _ in range(1, count))
         self.blocks = nn.Sequential(*blocks)
 
     def forward(self, x):
