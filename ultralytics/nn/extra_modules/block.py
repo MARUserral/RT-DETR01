@@ -96,7 +96,8 @@ from .sparse_mamba_block import SparseMambaBlock
 from ultralytics.utils.torch_utils import fuse_conv_and_bn, make_divisible
 from timm.layers import CondConv2d, DropPath, trunc_normal_, use_fused_attn, to_2tuple
 
-__all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'BasicBlock_Ortho', 'BottleNeck_Ortho',
+__all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'HFRBlock', 'HFRStage',
+           'BasicBlock_Ortho', 'BottleNeck_Ortho',
            'C3_DCNv2_Dynamic', 'C2f_DCNv2_Dynamic', 'BasicBlock_DCNv2_Dynamic', 'BottleNeck_DCNv2_Dynamic',
            'C3_DCNv2', 'C2f_DCNv2', 'BasicBlock_DCNv2', 'BottleNeck_DCNv2',
            'C3_DCNv3', 'C2f_DCNv3', 'BasicBlock_DCNv3', 'BottleNeck_DCNv3',
@@ -1325,6 +1326,57 @@ class BottleNeck_DySnakeConv(BottleNeck):
         )
 
 ######################################## DySnakeConv end ########################################
+
+######################################## HFR-ResNet start ########################################
+
+class HFRBlock(BasicBlock):
+    """BasicBlock with gated high-frequency residual enhancement before activation."""
+
+    def __init__(self, ch_in, ch_out, stride, shortcut, act='relu', variant='d'):
+        super().__init__(ch_in, ch_out, stride, shortcut, act, variant)
+        self.high_pass_pool = nn.AvgPool2d(3, 1, 1, count_include_pad=False)
+        self.detail_conv = ConvNormLayer(ch_in, ch_out, 3, stride, act=None)
+
+        gate_channels = max(ch_out // 4, 16)
+        self.detail_gate = nn.Sequential(
+            nn.Conv2d(ch_out * 2, gate_channels, 1, bias=False),
+            nn.BatchNorm2d(gate_channels),
+            get_activation(act),
+            nn.Conv2d(gate_channels, ch_out, 1, bias=True),
+            nn.Sigmoid(),
+        )
+        nn.init.zeros_(self.detail_gate[-2].weight)
+        nn.init.zeros_(self.detail_gate[-2].bias)
+        self.gamma = nn.Parameter(torch.tensor(0.1))
+
+    def forward(self, x):
+        residual = self.branch2b(self.branch2a(x))
+        short = x if self.shortcut else self.short(x)
+        base = residual + short
+
+        high_frequency = x - self.high_pass_pool(x)
+        detail = self.detail_conv(high_frequency)
+        gate = self.detail_gate(torch.cat((base, detail), dim=1))
+        return self.act(base + self.gamma * gate * detail)
+
+
+class HFRStage(nn.Module):
+    """ResNet stage that applies HFR only after its standard transition block."""
+
+    def __init__(self, ch_in, ch_out, count, stage_num, act='relu', variant='d'):
+        super().__init__()
+        if count < 1:
+            raise ValueError('HFRStage requires at least one residual block.')
+
+        stride = 1 if stage_num == 2 else 2
+        blocks = [BasicBlock(ch_in, ch_out, stride, False, act, variant)]
+        blocks.extend(HFRBlock(ch_out, ch_out, 1, True, act, variant) for _ in range(1, count))
+        self.blocks = nn.Sequential(*blocks)
+
+    def forward(self, x):
+        return self.blocks(x)
+
+######################################## HFR-ResNet end ########################################
 
 ######################################## FasterBlock start ########################################
 
