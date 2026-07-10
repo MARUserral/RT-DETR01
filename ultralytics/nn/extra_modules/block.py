@@ -1378,12 +1378,22 @@ class HFRStage(nn.Module):
         return self.blocks(x)
 
 
+class HFRDDetailConv(DCNv2):
+    """DCNv2 detail convolution with a safe CPU fallback for model profiling."""
+
+    def forward(self, x):
+        if x.device.type == 'cpu':
+            x = F.conv2d(x, self.weight, self.bias, self.stride, self.padding, self.dilation, self.groups)
+            return self.act(self.bn(x))
+        return super().forward(x)
+
+
 class HFRDBlock(HFRBlock):
     """HFR block with deformable sampling in the high-frequency detail branch."""
 
     def __init__(self, ch_in, ch_out, stride, shortcut, act='relu', variant='d'):
         super().__init__(ch_in, ch_out, stride, shortcut, act, variant)
-        self.detail_conv = DCNv2(ch_in, ch_out, 3, stride=stride, act=None)
+        self.detail_conv = HFRDDetailConv(ch_in, ch_out, 3, stride=stride, act=None)
 
 
 class HFRDStage(nn.Module):
