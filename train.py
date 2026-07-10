@@ -19,10 +19,10 @@ from metrics_summary import save_detection_summary
 # 现版本中保存模型会比之前的大一倍，原因是因为之前保存模型的格式是fp16，但是fp16可能会导致部分模型在训练中精度正常
 # 但是在val.py的时候精度为0，所以统一改成fp32，原则上没影响，只是存储的位数变多了。
 
-MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-SPC-P3.yaml')
+MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-SPC-P3-P4.yaml')
 DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sfchd_autodl.yaml')
 PRETRAIN_WEIGHT = os.getenv('PRETRAIN_WEIGHT', '')
-RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_spc_p3_sfchd_b16_100e')
+RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_spc_p3_p4_sfchd_b16_100e')
 EPOCHS = int(os.getenv('EPOCHS', '100'))
 BATCH = int(os.getenv('BATCH', '16'))
 WORKERS = int(os.getenv('WORKERS', '8'))
