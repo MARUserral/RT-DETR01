@@ -96,7 +96,8 @@ from .sparse_mamba_block import SparseMambaBlock
 from ultralytics.utils.torch_utils import fuse_conv_and_bn, make_divisible
 from timm.layers import CondConv2d, DropPath, trunc_normal_, use_fused_attn, to_2tuple
 
-__all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'BasicBlock_Ortho', 'BottleNeck_Ortho',
+__all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'SPCBlock', 'SPCStage',
+           'BasicBlock_Ortho', 'BottleNeck_Ortho',
            'C3_DCNv2_Dynamic', 'C2f_DCNv2_Dynamic', 'BasicBlock_DCNv2_Dynamic', 'BottleNeck_DCNv2_Dynamic',
            'C3_DCNv2', 'C2f_DCNv2', 'BasicBlock_DCNv2', 'BottleNeck_DCNv2',
            'C3_DCNv3', 'C2f_DCNv3', 'BasicBlock_DCNv3', 'BottleNeck_DCNv3',
@@ -1325,6 +1326,69 @@ class BottleNeck_DySnakeConv(BottleNeck):
         )
 
 ######################################## DySnakeConv end ########################################
+
+######################################## SPC-ResNet start ########################################
+
+class SPCBlock(nn.Module):
+    """Residual scale and protection-context enhancement for a standard ResNet block."""
+
+    def __init__(self, ch_in, ch_out, stride=1, shortcut=True, act='relu', variant='d'):
+        super().__init__()
+        self.base_block = BasicBlock(ch_in, ch_out, stride, shortcut, act, variant)
+
+        self.local_branch = ConvNormLayer(ch_out, ch_out, 3, 1, act=act)
+        self.scale_branch = ConvNormLayer(ch_out, ch_out, 5, 1, act=act)
+        self.context_branch = nn.Sequential(
+            nn.Conv2d(ch_out, ch_out, (7, 1), 1, (3, 0), bias=False),
+            nn.BatchNorm2d(ch_out),
+            get_activation(act),
+            nn.Conv2d(ch_out, ch_out, (1, 7), 1, (0, 3), bias=False),
+            nn.BatchNorm2d(ch_out),
+            get_activation(act),
+        )
+
+        gate_channels = max(ch_out // 4, 16)
+        self.branch_gate = nn.Sequential(
+            nn.Conv2d(ch_out, gate_channels, 1, bias=False),
+            nn.BatchNorm2d(gate_channels),
+            get_activation(act),
+            nn.Conv2d(gate_channels, 3, 1, bias=True),
+        )
+        nn.init.zeros_(self.branch_gate[-1].weight)
+        nn.init.zeros_(self.branch_gate[-1].bias)
+
+        self.fuse = ConvNormLayer(ch_out, ch_out, 1, 1, act=None)
+        self.gamma = nn.Parameter(torch.full((1,), 1e-3))
+        self.act = get_activation(act)
+
+    def forward(self, x):
+        base = self.base_block(x)
+        weights = self.branch_gate(base).softmax(dim=1)
+        enhanced = (
+            self.local_branch(base) * weights[:, 0:1]
+            + self.scale_branch(base) * weights[:, 1:2]
+            + self.context_branch(base) * weights[:, 2:3]
+        )
+        return self.act(base + self.gamma * self.fuse(enhanced))
+
+
+class SPCStage(nn.Module):
+    """ResNet stage that preserves its first block and augments subsequent blocks with SPC."""
+
+    def __init__(self, ch_in, ch_out, count, stage_num, act='relu', variant='d'):
+        super().__init__()
+        if count < 1:
+            raise ValueError('SPCStage requires at least one residual block.')
+
+        stride = 1 if stage_num == 2 else 2
+        blocks = [BasicBlock(ch_in, ch_out, stride, False, act, variant)]
+        blocks.extend(SPCBlock(ch_out, ch_out, 1, True, act, variant) for _ in range(1, count))
+        self.blocks = nn.Sequential(*blocks)
+
+    def forward(self, x):
+        return self.blocks(x)
+
+######################################## SPC-ResNet end ########################################
 
 ######################################## FasterBlock start ########################################
 

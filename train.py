@@ -19,17 +19,17 @@ from metrics_summary import save_detection_summary
 # 现版本中保存模型会比之前的大一倍，原因是因为之前保存模型的格式是fp16，但是fp16可能会导致部分模型在训练中精度正常
 # 但是在val.py的时候精度为0，所以统一改成fp32，原则上没影响，只是存储的位数变多了。
 
-MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-AIFI-HiLo-HWD.yaml')
+MODEL_CONFIG = os.getenv('MODEL_CONFIG', 'ultralytics/cfg/models/rt-detr/rtdetr-SPC-P3.yaml')
 DATA_CONFIG = os.getenv('DATA_CONFIG', 'dataset/sfchd_autodl.yaml')
 PRETRAIN_WEIGHT = os.getenv('PRETRAIN_WEIGHT', '')
-RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_aifi_hilo_hwd_cbhe_vfl_sfchd')
-EPOCHS = int(os.getenv('EPOCHS', '5'))  # 跑通后可用 EPOCHS=100 或 EPOCHS=300 正式训练
-BATCH = int(os.getenv('BATCH', '4'))
+RUN_NAME = os.getenv('RUN_NAME', 'rtdetr_spc_p3_sfchd_b16_100e')
+EPOCHS = int(os.getenv('EPOCHS', '100'))
+BATCH = int(os.getenv('BATCH', '16'))
 WORKERS = int(os.getenv('WORKERS', '8'))
 DEVICE = os.getenv('DEVICE', '0')
 FINAL_EVAL = os.getenv('FINAL_EVAL', '1') == '1'
 VAL_SPLIT = os.getenv('VAL_SPLIT', 'val')
-CBHE_LOSS = os.getenv('CBHE_LOSS', '1')
+CBHE_LOSS = os.getenv('CBHE_LOSS', '0')
 CBHE_CLASS_COUNTS = os.getenv('CBHE_CLASS_COUNTS', '13528,11378,626,11781,961,896,1053')
 CBHE_BETA = os.getenv('CBHE_BETA', '0.9999')
 CBHE_MIN_WEIGHT = os.getenv('CBHE_MIN_WEIGHT', '0.8')
@@ -55,7 +55,7 @@ if __name__ == '__main__':
                 cache=False,
                 imgsz=640,
                 epochs=EPOCHS,
-                batch=BATCH, # batchsize 不建议乱动，一般来说4的效果都是最好的，越大的batch效果会很差(经验之谈)
+                batch=BATCH,
                 workers=WORKERS, # Windows下出现莫名其妙卡主的情况可以尝试把workers设置为0
                 device=DEVICE, # 指定显卡和多卡训练参考<使用教程.md>下方常见错误和解决方案
                 # resume='', # last.pt path
