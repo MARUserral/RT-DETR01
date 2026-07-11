@@ -97,7 +97,7 @@ from ultralytics.utils.torch_utils import fuse_conv_and_bn, make_divisible
 from timm.layers import CondConv2d, DropPath, trunc_normal_, use_fused_attn, to_2tuple
 
 __all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'HFRBlock', 'HFRStage',
-           'NBHFRBlock', 'NBHFRStage',
+           'NBHFRBlock', 'NBHFRStage', 'SEHFRBlock', 'SEHFRStage',
            'BasicBlock_Ortho', 'BottleNeck_Ortho',
            'C3_DCNv2_Dynamic', 'C2f_DCNv2_Dynamic', 'BasicBlock_DCNv2_Dynamic', 'BottleNeck_DCNv2_Dynamic',
            'C3_DCNv2', 'C2f_DCNv2', 'BasicBlock_DCNv2', 'BottleNeck_DCNv2',
@@ -1421,6 +1421,52 @@ class NBHFRStage(nn.Module):
         stride = 1 if stage_num == 2 else 2
         blocks = [BasicBlock(ch_in, ch_out, stride, False, act, variant)]
         blocks.extend(NBHFRBlock(ch_out, ch_out, 1, True, act, variant) for _ in range(1, count))
+        self.blocks = nn.Sequential(*blocks)
+
+    def forward(self, x):
+        return self.blocks(x)
+
+
+class SEHFRBlock(NBHFRBlock):
+    """NBHFR block with a parameter-free high-frequency energy mask."""
+
+    def __init__(self, ch_in, ch_out, stride, shortcut, act='relu', variant='d'):
+        super().__init__(ch_in, ch_out, stride, shortcut, act, variant)
+        self.edge_sharpness = 4.0
+        self.edge_threshold = 1.0
+
+    def edge_mask(self, high_frequency, output_size):
+        energy = high_frequency.abs().mean(dim=1, keepdim=True)
+        mean_energy = energy.mean(dim=(2, 3), keepdim=True).clamp_min(self.rms_eps)
+        normalized_energy = energy / mean_energy
+        mask = torch.sigmoid(self.edge_sharpness * (normalized_energy - self.edge_threshold))
+        if mask.shape[-2:] != output_size:
+            mask = F.interpolate(mask, size=output_size, mode='bilinear', align_corners=False)
+        return mask
+
+    def forward(self, x):
+        residual = self.branch2b(self.branch2a(x))
+        short = x if self.shortcut else self.short(x)
+        base = residual + short
+
+        high_frequency = x - self.high_pass_pool(x)
+        detail = self.normalize_detail(base, self.detail_conv(high_frequency))
+        gate = self.detail_gate(torch.cat((base, detail), dim=1))
+        mask = self.edge_mask(high_frequency, detail.shape[-2:])
+        return self.act(base + self.residual_alpha() * mask * gate * detail)
+
+
+class SEHFRStage(nn.Module):
+    """ResNet stage with selective edge HFR in its non-transition blocks."""
+
+    def __init__(self, ch_in, ch_out, count, stage_num, act='relu', variant='d'):
+        super().__init__()
+        if count < 1:
+            raise ValueError('SEHFRStage requires at least one residual block.')
+
+        stride = 1 if stage_num == 2 else 2
+        blocks = [BasicBlock(ch_in, ch_out, stride, False, act, variant)]
+        blocks.extend(SEHFRBlock(ch_out, ch_out, 1, True, act, variant) for _ in range(1, count))
         self.blocks = nn.Sequential(*blocks)
 
     def forward(self, x):
