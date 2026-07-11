@@ -97,6 +97,7 @@ from ultralytics.utils.torch_utils import fuse_conv_and_bn, make_divisible
 from timm.layers import CondConv2d, DropPath, trunc_normal_, use_fused_attn, to_2tuple
 
 __all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'HFRBlock', 'HFRStage',
+           'NBHFRBlock', 'NBHFRStage',
            'BasicBlock_Ortho', 'BottleNeck_Ortho',
            'C3_DCNv2_Dynamic', 'C2f_DCNv2_Dynamic', 'BasicBlock_DCNv2_Dynamic', 'BottleNeck_DCNv2_Dynamic',
            'C3_DCNv2', 'C2f_DCNv2', 'BasicBlock_DCNv2', 'BottleNeck_DCNv2',
@@ -1371,6 +1372,55 @@ class HFRStage(nn.Module):
         stride = 1 if stage_num == 2 else 2
         blocks = [BasicBlock(ch_in, ch_out, stride, False, act, variant)]
         blocks.extend(HFRBlock(ch_out, ch_out, 1, True, act, variant) for _ in range(1, count))
+        self.blocks = nn.Sequential(*blocks)
+
+    def forward(self, x):
+        return self.blocks(x)
+
+
+class NBHFRBlock(HFRBlock):
+    """HFR block with normalized detail magnitude and a bounded residual coefficient."""
+
+    def __init__(self, ch_in, ch_out, stride, shortcut, act='relu', variant='d', alpha_max=0.05):
+        super().__init__(ch_in, ch_out, stride, shortcut, act, variant)
+        del self.gamma
+        self.alpha_logit = nn.Parameter(torch.tensor(0.0))
+        self.alpha_max = float(alpha_max)
+        self.rms_eps = 1e-6
+        self.scale_min = 0.25
+        self.scale_max = 4.0
+
+    def normalize_detail(self, base, detail):
+        base_rms = base.square().mean(dim=(2, 3), keepdim=True).add(self.rms_eps).sqrt()
+        detail_rms = detail.square().mean(dim=(2, 3), keepdim=True).add(self.rms_eps).sqrt()
+        scale = (base_rms / detail_rms).detach().clamp(self.scale_min, self.scale_max)
+        return detail * scale
+
+    def residual_alpha(self):
+        return self.alpha_max * self.alpha_logit.sigmoid()
+
+    def forward(self, x):
+        residual = self.branch2b(self.branch2a(x))
+        short = x if self.shortcut else self.short(x)
+        base = residual + short
+
+        high_frequency = x - self.high_pass_pool(x)
+        detail = self.normalize_detail(base, self.detail_conv(high_frequency))
+        gate = self.detail_gate(torch.cat((base, detail), dim=1))
+        return self.act(base + self.residual_alpha() * gate * detail)
+
+
+class NBHFRStage(nn.Module):
+    """ResNet stage with normalized bounded HFR in its non-transition blocks."""
+
+    def __init__(self, ch_in, ch_out, count, stage_num, act='relu', variant='d'):
+        super().__init__()
+        if count < 1:
+            raise ValueError('NBHFRStage requires at least one residual block.')
+
+        stride = 1 if stage_num == 2 else 2
+        blocks = [BasicBlock(ch_in, ch_out, stride, False, act, variant)]
+        blocks.extend(NBHFRBlock(ch_out, ch_out, 1, True, act, variant) for _ in range(1, count))
         self.blocks = nn.Sequential(*blocks)
 
     def forward(self, x):
