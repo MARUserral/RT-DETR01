@@ -875,6 +875,10 @@ def parse_model(d, ch, verbose=True, warehouse_manager=None):  # model_dict, inp
                 n = 1
         elif m is nn.BatchNorm2d:
             args = [ch[f]]
+        elif m in (PGRepC3, PGHWD):
+            input_channels = [ch[x] for x in f]
+            c2 = make_divisible(min(args[0], max_channels) * width, 8)
+            args = [input_channels, c2, *args[1:]]
         elif m in {Concat}:
             c2 = sum(ch[x] for x in f)
         elif m in (Detect, Segment, Pose):

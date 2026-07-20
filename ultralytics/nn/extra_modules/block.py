@@ -122,6 +122,7 @@ __all__ = ['Ghost_HGBlock', 'Rep_HGBlock', 'DWRC3', 'C3_DWR', 'C2f_DWR', 'HFRBlo
            'C3_AggregatedAtt', 'C2f_AggregatedAtt', 'SDI',
            'SimFusion_3in', 'SimFusion_4in', 'IFM', 'InjectionMultiSum_Auto_pool', 'PyramidPoolAgg', 'AdvPoolFusion', 'TopBasicLayer',
            'ChannelAttention_HSFPN', 'ELA_HSFPN', 'CA_HSFPN', 'Multiply', 'DySample', 'CARAFE', 'HWD',
+           'PGRepC3', 'PGHWD',
            'C3_SWC', 'C2f_SWC', 'BasicBlock_SWC', 'BottleNeck_SWC', 'C3_iRMB_DRB', 'C2f_iRMB_DRB', 'BasicBlock_iRMB_DRB', 'BottleNeck_iRMB_DRB',
            'C3_iRMB_SWC', 'C2f_iRMB_SWC', 'BasicBlock_iRMB_SWC', 'BottleNeck_iRMB_SWC',
            'C3_VSS', 'C2f_VSS', 'C3_LVMB', 'C2f_LVMB', 'BasicBlock_VSS', 'BottleNeck_VSS',
@@ -3697,6 +3698,106 @@ class HWD(nn.Module):
         x = self.conv(x)
 
         return x
+
+
+class PGRepC3(nn.Module):
+    """Prior-guided RepC3 fusion for a transported and a lateral feature."""
+
+    def __init__(self, channels, out_ch, n=3, e=0.5, semantic_index=0,
+                 max_detail_gain=0.5, max_complement_gain=1.0):
+        super().__init__()
+        if len(channels) != 2:
+            raise ValueError(f'PGRepC3 expects two input features, received {len(channels)}.')
+        if semantic_index not in (0, 1):
+            raise ValueError(f'semantic_index must be 0 or 1, received {semantic_index}.')
+
+        hidden_ch = max(int(out_ch * e), 1)
+        prior_ch = max(hidden_ch // 4, 16)
+        self.semantic_index = semantic_index
+        self.max_detail_gain = float(max_detail_gain)
+        self.max_complement_gain = float(max_complement_gain)
+        self.semantic_proj = Conv(channels[semantic_index], hidden_ch, 1, 1)
+        self.detail_proj = Conv(channels[1 - semantic_index], hidden_ch, 1, 1)
+        self.prior_reduce = Conv(hidden_ch, prior_ch, 1, 1)
+        self.prior_predict = nn.Conv2d(prior_ch, 1, 1)
+        self.common_refine = nn.Sequential(*(RepConv(hidden_ch, hidden_ch) for _ in range(n)))
+        self.complement_refine = RepConv(hidden_ch, hidden_ch)
+        self.output_proj = Conv(hidden_ch, out_ch, 1, 1) if hidden_ch != out_ch else nn.Identity()
+
+        # Small bounded residual gains preserve the baseline behavior at initialization.
+        self.detail_gain = nn.Parameter(torch.tensor(0.1))
+        self.complement_gain = nn.Parameter(torch.tensor(0.1))
+
+    def forward(self, features):
+        if not isinstance(features, (list, tuple)) or len(features) != 2:
+            raise ValueError('PGRepC3 forward expects a list or tuple containing two feature maps.')
+
+        semantic = self.semantic_proj(features[self.semantic_index])
+        detail = self.detail_proj(features[1 - self.semantic_index])
+        if semantic.shape[-2:] != detail.shape[-2:]:
+            detail = F.interpolate(detail, size=semantic.shape[-2:], mode='bilinear', align_corners=False)
+
+        prior = torch.sigmoid(self.prior_predict(self.prior_reduce(semantic)))
+        detail_residual = detail - F.avg_pool2d(detail, kernel_size=3, stride=1, padding=1)
+        detail_scale = self.max_detail_gain * torch.tanh(self.detail_gain)
+        detail = detail + detail_scale * prior * detail_residual
+
+        common = semantic + detail
+        complementary = prior * torch.abs(semantic - detail)
+        complement_scale = self.max_complement_gain * torch.tanh(self.complement_gain)
+        output = self.common_refine(common) + common
+        output = output + complement_scale * self.complement_refine(complementary)
+        return self.output_proj(output)
+
+
+class PGHWD(nn.Module):
+    """Prior-guided Haar downsampling conditioned on the destination-scale feature."""
+
+    def __init__(self, channels, out_ch, max_frequency_gain=0.5):
+        super().__init__()
+        if len(channels) != 2:
+            raise ValueError(f'PGHWD expects source and guide features, received {len(channels)}.')
+
+        source_ch, guide_ch = channels
+        prior_ch = max(out_ch // 4, 16)
+        self.max_frequency_gain = float(max_frequency_gain)
+        self.guide_reduce = Conv(guide_ch, prior_ch, 1, 1)
+        self.orientation_predict = nn.Conv2d(prior_ch, 3, 1)
+        self.output_proj = Conv(source_ch * 4, out_ch, 1, 1)
+        self.frequency_gain = nn.Parameter(torch.tensor(0.1))
+
+    @staticmethod
+    def haar_decompose(x):
+        pad_h = x.shape[-2] % 2
+        pad_w = x.shape[-1] % 2
+        if pad_h or pad_w:
+            x = F.pad(x, (0, pad_w, 0, pad_h), mode='replicate')
+
+        a = x[:, :, 0::2, 0::2]
+        b = x[:, :, 0::2, 1::2]
+        c = x[:, :, 1::2, 0::2]
+        d = x[:, :, 1::2, 1::2]
+        ll = (a + b + c + d) * 0.5
+        lh = (a - b + c - d) * 0.5
+        hl = (a + b - c - d) * 0.5
+        hh = (a - b - c + d) * 0.5
+        return ll, lh, hl, hh
+
+    def forward(self, features):
+        if not isinstance(features, (list, tuple)) or len(features) != 2:
+            raise ValueError('PGHWD forward expects [source_feature, guide_feature].')
+
+        source, guide = features
+        ll, lh, hl, hh = self.haar_decompose(source)
+        if guide.shape[-2:] != ll.shape[-2:]:
+            guide = F.interpolate(guide, size=ll.shape[-2:], mode='bilinear', align_corners=False)
+
+        orientation_prior = torch.sigmoid(self.orientation_predict(self.guide_reduce(guide)))
+        frequency_scale = self.max_frequency_gain * torch.tanh(self.frequency_gain)
+        lh = lh * (1.0 + frequency_scale * (2.0 * orientation_prior[:, 0:1] - 1.0))
+        hl = hl * (1.0 + frequency_scale * (2.0 * orientation_prior[:, 1:2] - 1.0))
+        hh = hh * (1.0 + frequency_scale * (2.0 * orientation_prior[:, 2:3] - 1.0))
+        return self.output_proj(torch.cat((ll, lh, hl, hh), dim=1))
 
 ######################################## HWD end ########################################
 
